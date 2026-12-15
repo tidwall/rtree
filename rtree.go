@@ -717,16 +717,17 @@ func (tr *RTreeGN[N, T]) Nearby(
 		return
 	}
 	q := tr.qpool.Get().(*queue[N, T])
-	defer func() {
-		*q = (*q)[:0]
-		tr.qpool.Put(q)
-	}()
-
 	q.push(qnode[N, T]{
 		dist: 0,
 		rect: tr.rect,
 		node: tr.root,
 	})
+	peakSize := len(*q)
+	defer func() {
+		clear((*q)[:max(peakSize, len(*q))])
+		*q = (*q)[:0]
+		tr.qpool.Put(q)
+	}()
 	for {
 		qn, ok := q.pop()
 		if !ok {
@@ -757,6 +758,7 @@ func (tr *RTreeGN[N, T]) Nearby(
 					})
 				}
 			}
+			peakSize = max(peakSize, len(*q))
 		}
 	}
 }

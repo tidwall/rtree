@@ -954,3 +954,61 @@ func TestNearby(t *testing.T) {
 	})
 
 }
+
+func TestNearbyReleasesQueueReferences(t *testing.T) {
+	distancePanic := errors.New("distance callback panic")
+	for _, tc := range []struct {
+		name          string
+		stopEarly     bool
+		panicDistance bool
+		matches       int
+	}{
+		{name: "complete", matches: maxEntries + 1},
+		{name: "early stop", stopEarly: true, matches: 1},
+		{name: "distance panic", panicDistance: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var tr RTreeGN[int, *int]
+			for i := 0; i <= maxEntries; i++ {
+				point := [2]int{i, i}
+				tr.Insert(point, point, new(int))
+			}
+			queryQueue := new(queue[int, *int])
+			tr.qpool = &sync.Pool{New: func() any { return queryQueue }}
+
+			itemDistances := 0
+			distance := BoxDist[int, *int]([2]int{}, [2]int{}, func(_, _ [2]int, _ *int) int {
+				itemDistances++
+				if tc.panicDistance && itemDistances == 4 {
+					panic(distancePanic)
+				}
+				return itemDistances
+			})
+			matches := 0
+			func() {
+				if tc.panicDistance {
+					defer func() {
+						if got := recover(); got != distancePanic {
+							t.Fatalf("recovered %v, want distance callback panic", got)
+						}
+					}()
+				}
+				tr.Nearby(distance, func(_, _ [2]int, _ *int, _ int) bool {
+					matches++
+					return !tc.stopEarly
+				})
+			}()
+			if matches != tc.matches {
+				t.Fatalf("visited %d matches, want %d", matches, tc.matches)
+			}
+			if len(*queryQueue) != 0 || cap(*queryQueue) == 0 {
+				t.Fatalf("returned queue has length %d and capacity %d", len(*queryQueue), cap(*queryQueue))
+			}
+			for i, entry := range (*queryQueue)[:cap(*queryQueue)] {
+				if entry.node != nil || entry.data != nil {
+					t.Fatalf("queue entry %d still holds a node or item", i)
+				}
+			}
+		})
+	}
+}
